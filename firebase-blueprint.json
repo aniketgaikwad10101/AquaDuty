@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile owned strictly by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "activeRoomId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Single-document lookup mapping an uppercase room invite code to its room ID.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "roomName": { "type": "string" },
+        "adminUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomName", "adminUid", "createdAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Shared roommate water duty room metadata, rotation order, and approval rules.",
+      "type": "object",
+      "properties": {
+        "roomName": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "adminUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "rotationOrder": { "type": "array" },
+        "currentDutyUid": { "type": "string" },
+        "currentDutyName": { "type": "string" },
+        "currentDutyId": { "type": "string" },
+        "nextDutyUid": { "type": "string" },
+        "nextDutyName": { "type": "string" },
+        "approvalRule": { "type": "string", "enum": ["ALL", "MAJORITY", "MIN_COUNT"] },
+        "requiredApprovals": { "type": "integer" },
+        "reminderHour": { "type": "integer" },
+        "totalVerifiedDuties": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomName", "inviteCode", "adminUid", "memberUids", "rotationOrder", "approvalRule", "requiredApprovals", "totalVerifiedDuties", "createdAt", "updatedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Room membership, role, rotation position, and verified water duty counts.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "roomId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "ROOMMATE"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "REMOVED"] },
+        "rotationPosition": { "type": "integer" },
+        "completedDuties": { "type": "integer" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "roomId", "displayName", "role", "status", "rotationPosition", "completedDuties", "joinedAt", "updatedAt"]
+    },
+    "Duty": {
+      "title": "Duty",
+      "description": "Water duty assignment, completion submission, approvals, rejections, and verification state.",
+      "type": "object",
+      "properties": {
+        "dutyCode": { "type": "string" },
+        "roomId": { "type": "string" },
+        "assignedUserId": { "type": "string" },
+        "assignedUserName": { "type": "string" },
+        "assignedUserMobile": { "type": "string" },
+        "dutyDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["ASSIGNED", "PENDING_VERIFICATION", "VERIFIED", "REJECTED"] },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedByName": { "type": "string" },
+        "approvedByUids": { "type": "array" },
+        "rejectedByUids": { "type": "array" },
+        "approvalsCount": { "type": "integer" },
+        "rejectionsCount": { "type": "integer" },
+        "requiredApprovals": { "type": "integer" },
+        "rejectionReason": { "type": "string" },
+        "remarks": { "type": "string" },
+        "nextAssignedUserId": { "type": "string" },
+        "nextAssignedUserName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dutyCode", "roomId", "assignedUserId", "assignedUserName", "dutyDate", "status", "approvedByUids", "rejectedByUids", "approvalsCount", "rejectionsCount", "requiredApprovals", "createdAt", "updatedAt"]
+    },
+    "Approval": {
+      "title": "Approval",
+      "description": "Per-reviewer approval or rejection record. Document ID is {dutyId}_{reviewerUid} to prevent duplicates.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "dutyId": { "type": "string" },
+        "dutyCode": { "type": "string" },
+        "assignedUserId": { "type": "string" },
+        "assignedUserName": { "type": "string" },
+        "reviewerUid": { "type": "string" },
+        "reviewerName": { "type": "string" },
+        "decision": { "type": "string", "enum": ["APPROVED", "REJECTED", "ADMIN_OVERRIDE"] },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "dutyId", "dutyCode", "assignedUserId", "assignedUserName", "reviewerUid", "reviewerName", "decision", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time room notification synced via Firestore snapshot listeners.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "type": { "type": "string", "enum": ["DUTY_TODAY", "DUTY_SUBMITTED", "APPROVAL", "REJECTION", "VERIFIED", "NEXT_DUTY", "ROOM_UPDATE"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "readByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "targetUid", "actorUid", "actorName", "type", "title", "body", "readByUids", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable room audit and activity log including admin adjustments.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "actorUid", "actorName", "action", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profiles" },
+    "/inviteCodes/{code}": { "schema": { "$ref": "#/entities/InviteCode" }, "description": "Invite code lookup records" },
+    "/rooms/{roomId}": { "schema": { "$ref": "#/entities/Room" }, "description": "Water duty rooms" },
+    "/rooms/{roomId}/members/{memberId}": { "schema": { "$ref": "#/entities/RoomMember" }, "description": "Room memberships and counts" },
+    "/rooms/{roomId}/duties/{dutyId}": { "schema": { "$ref": "#/entities/Duty" }, "description": "Water duty rotation and history" },
+    "/rooms/{roomId}/approvals/{approvalId}": { "schema": { "$ref": "#/entities/Approval" }, "description": "Unique verification votes" },
+    "/rooms/{roomId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "Room notification feed" },
+    "/rooms/{roomId}/activityLogs/{logId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Audit and activity feed" }
+  }
+}

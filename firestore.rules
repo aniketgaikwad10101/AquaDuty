@@ -1,0 +1,421 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isStringListBounded(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is string);
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+    }
+
+    function isRoomAdmin(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.adminUid == request.auth.uid;
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+        isStringBounded(data.displayName, 1, 80) &&
+        isOptString(data, 'email', 120) &&
+        isOptString(data, 'mobileNumber', 25) &&
+        isOptString(data, 'photoUrl', 500) &&
+        isOptString(data, 'activeRoomId', 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInviteCode(data) {
+      return isValidId(data.roomId) &&
+        isStringBounded(data.roomName, 2, 60) &&
+        isStringBounded(data.adminUid, 1, 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRoom(data) {
+      return isStringBounded(data.roomName, 2, 60) &&
+        isStringBounded(data.inviteCode, 4, 12) &&
+        isStringBounded(data.adminUid, 1, 128) &&
+        isStringListBounded(data.memberUids, 50) &&
+        data.memberUids.size() >= 1 &&
+        isStringListBounded(data.rotationOrder, 50) &&
+        isOptString(data, 'currentDutyUid', 128) &&
+        isOptString(data, 'currentDutyName', 80) &&
+        isOptString(data, 'currentDutyId', 128) &&
+        isOptString(data, 'nextDutyUid', 128) &&
+        isOptString(data, 'nextDutyName', 80) &&
+        data.approvalRule in ['ALL', 'MAJORITY', 'MIN_COUNT'] &&
+        data.requiredApprovals is int && data.requiredApprovals >= 1 && data.requiredApprovals <= 50 &&
+        (!('reminderHour' in data) || (data.reminderHour is int && data.reminderHour >= 0 && data.reminderHour <= 23)) &&
+        data.totalVerifiedDuties is int && data.totalVerifiedDuties >= 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomMember(data, roomId, memberId) {
+      return data.uid is string && data.uid == memberId &&
+        data.roomId is string && data.roomId == roomId &&
+        isStringBounded(data.displayName, 1, 80) &&
+        isOptString(data, 'email', 120) &&
+        isOptString(data, 'mobileNumber', 25) &&
+        isOptString(data, 'photoUrl', 500) &&
+        data.role in ['ADMIN', 'ROOMMATE'] &&
+        data.status in ['ACTIVE', 'REMOVED'] &&
+        data.rotationPosition is int && data.rotationPosition >= 0 && data.rotationPosition <= 50 &&
+        data.completedDuties is int && data.completedDuties >= 0 &&
+        data.joinedAt is timestamp && data.joinedAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDuty(data, roomId) {
+      return isStringBounded(data.dutyCode, 2, 40) &&
+        data.roomId is string && data.roomId == roomId &&
+        isStringBounded(data.assignedUserId, 1, 128) &&
+        isStringBounded(data.assignedUserName, 1, 80) &&
+        isOptString(data, 'assignedUserMobile', 25) &&
+        isStringBounded(data.dutyDate, 8, 20) &&
+        data.status in ['ASSIGNED', 'PENDING_VERIFICATION', 'VERIFIED', 'REJECTED'] &&
+        (!('submittedAt' in data) || (data.submittedAt is timestamp && data.submittedAt <= request.time)) &&
+        (!('verifiedAt' in data) || (data.verifiedAt is timestamp && data.verifiedAt <= request.time)) &&
+        isOptString(data, 'verifiedByName', 100) &&
+        isStringListBounded(data.approvedByUids, 50) &&
+        isStringListBounded(data.rejectedByUids, 50) &&
+        data.approvalsCount is int && data.approvalsCount >= 0 && data.approvalsCount <= 50 &&
+        data.rejectionsCount is int && data.rejectionsCount >= 0 && data.rejectionsCount <= 50 &&
+        data.requiredApprovals is int && data.requiredApprovals >= 1 && data.requiredApprovals <= 50 &&
+        isOptString(data, 'rejectionReason', 300) &&
+        isOptString(data, 'remarks', 300) &&
+        isOptString(data, 'nextAssignedUserId', 128) &&
+        isOptString(data, 'nextAssignedUserName', 80) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidApproval(data, roomId, approvalId) {
+      return data.roomId is string && data.roomId == roomId &&
+        isValidId(data.dutyId) &&
+        isStringBounded(data.dutyCode, 2, 40) &&
+        isStringBounded(data.assignedUserId, 1, 128) &&
+        isStringBounded(data.assignedUserName, 1, 80) &&
+        data.reviewerUid is string && data.reviewerUid == request.auth.uid &&
+        approvalId == data.dutyId + '_' + data.reviewerUid &&
+        isStringBounded(data.reviewerName, 1, 80) &&
+        data.decision in ['APPROVED', 'REJECTED', 'ADMIN_OVERRIDE'] &&
+        isOptString(data, 'reason', 300) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNotification(data, roomId) {
+      return data.roomId is string && data.roomId == roomId &&
+        isStringBounded(data.targetUid, 1, 128) &&
+        isStringBounded(data.actorUid, 1, 128) &&
+        isStringBounded(data.actorName, 1, 80) &&
+        data.type in ['DUTY_TODAY', 'DUTY_SUBMITTED', 'APPROVAL', 'REJECTION', 'VERIFIED', 'NEXT_DUTY', 'ROOM_UPDATE'] &&
+        isStringBounded(data.title, 1, 120) &&
+        isStringBounded(data.body, 1, 400) &&
+        isStringListBounded(data.readByUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidActivityLog(data, roomId) {
+      return data.roomId is string && data.roomId == roomId &&
+        data.actorUid is string && data.actorUid == request.auth.uid &&
+        isStringBounded(data.actorName, 1, 80) &&
+        isStringBounded(data.action, 1, 80) &&
+        isStringBounded(data.details, 1, 400) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- 1. USERS (STRICT OWNER-ONLY PII) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'mobileNumber', 'photoUrl', 'activeRoomId', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'mobileNumber', 'photoUrl', 'activeRoomId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- 2. INVITE CODES (O(1) LOOKUP, NO LISTING) ---
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(code) &&
+        incoming().keys().hasAll(['roomId', 'roomName', 'adminUid', 'createdAt']) &&
+        incoming().keys().hasOnly(['roomId', 'roomName', 'adminUid', 'createdAt']) &&
+        incoming().adminUid == request.auth.uid &&
+        isValidInviteCode(incoming());
+      allow update, delete: if isSignedIn() && existing().adminUid == request.auth.uid;
+    }
+
+    // --- 3. ROOMS ---
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) &&
+        (request.auth.uid in existing().memberUids || existing().adminUid == request.auth.uid);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() && isValidId(roomId) &&
+        incoming().keys().hasAll(['roomName', 'inviteCode', 'adminUid', 'memberUids', 'rotationOrder', 'approvalRule', 'requiredApprovals', 'totalVerifiedDuties', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['roomName', 'inviteCode', 'adminUid', 'memberUids', 'rotationOrder', 'currentDutyUid', 'currentDutyName', 'currentDutyId', 'nextDutyUid', 'nextDutyName', 'approvalRule', 'requiredApprovals', 'reminderHour', 'totalVerifiedDuties', 'createdAt', 'updatedAt']) &&
+        incoming().adminUid == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().totalVerifiedDuties == 0 &&
+        isValidRoom(incoming());
+
+      allow update: if isSignedIn() && isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().inviteCode == existing().inviteCode &&
+        (
+          // Branch A: Admin updates room config, rotation, or resolves duty
+          (existing().adminUid == request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'roomName', 'adminUid', 'memberUids', 'rotationOrder',
+             'currentDutyUid', 'currentDutyName', 'currentDutyId',
+             'nextDutyUid', 'nextDutyName', 'approvalRule', 'requiredApprovals',
+             'reminderHour', 'totalVerifiedDuties', 'updatedAt'
+           ])) ||
+          // Branch B: New roommate joins room (must atomically create their member doc)
+          (!(request.auth.uid in existing().memberUids) &&
+           incoming().adminUid == existing().adminUid &&
+           incoming().memberUids.hasAll(existing().memberUids) &&
+           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+           request.auth.uid in incoming().memberUids &&
+           incoming().rotationOrder.hasAll(existing().rotationOrder) &&
+           incoming().rotationOrder.size() == existing().rotationOrder.size() + 1 &&
+           request.auth.uid in incoming().rotationOrder &&
+           existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)) &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'memberUids', 'rotationOrder', 'nextDutyUid', 'nextDutyName', 'updatedAt'
+           ])) ||
+          // Branch C: Active member completes duty verification rotation advance
+          (request.auth.uid in existing().memberUids &&
+           incoming().adminUid == existing().adminUid &&
+           incoming().totalVerifiedDuties == existing().totalVerifiedDuties + 1 &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'currentDutyUid', 'currentDutyName', 'currentDutyId',
+             'nextDutyUid', 'nextDutyName', 'totalVerifiedDuties', 'updatedAt'
+           ])) ||
+          // Branch D: Assigned member creates/links initial duty doc if missing
+          (request.auth.uid in existing().memberUids &&
+           incoming().adminUid == existing().adminUid &&
+           incoming().totalVerifiedDuties == existing().totalVerifiedDuties &&
+           (!('currentDutyId' in existing()) || existing().currentDutyId == '') &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'currentDutyUid', 'currentDutyName', 'currentDutyId',
+             'nextDutyUid', 'nextDutyName', 'updatedAt'
+           ]))
+        );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().adminUid == request.auth.uid;
+
+      // --- 3A. ROOM MEMBERS ---
+      match /members/{memberId} {
+        allow get: if isValidId(roomId) && isValidId(memberId) && isRoomMember(roomId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isSignedIn() && isValidId(roomId) && isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          incoming().keys().hasAll(['uid', 'roomId', 'displayName', 'role', 'status', 'rotationPosition', 'completedDuties', 'joinedAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'roomId', 'displayName', 'email', 'mobileNumber', 'photoUrl', 'role', 'status', 'rotationPosition', 'completedDuties', 'joinedAt', 'updatedAt']) &&
+          incoming().completedDuties == 0 &&
+          incoming().status == 'ACTIVE' &&
+          isValidRoomMember(incoming(), roomId, memberId) &&
+          (
+            // Room creator joins as ADMIN
+            (incoming().role == 'ADMIN' && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.adminUid == request.auth.uid) ||
+            // Regular roommate joins as ROOMMATE
+            (incoming().role == 'ROOMMATE' && request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids)
+          );
+
+        allow update: if isValidId(roomId) && isValidId(memberId) && isRoomMember(roomId) &&
+          isValidRoomMember(incoming(), roomId, memberId) &&
+          incoming().uid == existing().uid &&
+          incoming().roomId == existing().roomId &&
+          incoming().joinedAt == existing().joinedAt &&
+          (
+            // Admin manages role, status, position, or verified count adjustments
+            (isRoomAdmin(roomId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'displayName', 'mobileNumber', 'photoUrl', 'role', 'status',
+               'rotationPosition', 'completedDuties', 'updatedAt'
+             ])) ||
+            // Self updates own profile info (cannot elevate role or alter completedDuties)
+            (request.auth.uid == memberId &&
+             incoming().role == existing().role &&
+             incoming().status == existing().status &&
+             incoming().completedDuties == existing().completedDuties &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'displayName', 'email', 'mobileNumber', 'photoUrl', 'updatedAt'
+             ])) ||
+            // Peer verification atomically increments verified duty count by exactly +1
+            (request.auth.uid != memberId &&
+             incoming().role == existing().role &&
+             incoming().status == existing().status &&
+             incoming().completedDuties == existing().completedDuties + 1 &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'completedDuties', 'updatedAt'
+             ]))
+          );
+
+        allow delete: if isValidId(roomId) && isValidId(memberId) && isRoomAdmin(roomId);
+      }
+
+      // --- 3B. DUTIES ---
+      match /duties/{dutyId} {
+        allow get: if isValidId(roomId) && isValidId(dutyId) && isRoomMember(roomId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isValidId(roomId) && isValidId(dutyId) && isRoomMember(roomId) &&
+          incoming().keys().hasAll(['dutyCode', 'roomId', 'assignedUserId', 'assignedUserName', 'dutyDate', 'status', 'approvedByUids', 'rejectedByUids', 'approvalsCount', 'rejectionsCount', 'requiredApprovals', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['dutyCode', 'roomId', 'assignedUserId', 'assignedUserName', 'assignedUserMobile', 'dutyDate', 'status', 'submittedAt', 'verifiedAt', 'verifiedByName', 'approvedByUids', 'rejectedByUids', 'approvalsCount', 'rejectionsCount', 'requiredApprovals', 'rejectionReason', 'remarks', 'nextAssignedUserId', 'nextAssignedUserName', 'createdAt', 'updatedAt']) &&
+          incoming().status == 'ASSIGNED' &&
+          incoming().approvalsCount == 0 &&
+          incoming().rejectionsCount == 0 &&
+          isValidDuty(incoming(), roomId);
+
+        allow update: if isValidId(roomId) && isValidId(dutyId) && isRoomMember(roomId) &&
+          isValidDuty(incoming(), roomId) &&
+          incoming().roomId == existing().roomId &&
+          incoming().dutyCode == existing().dutyCode &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Admin override / resolution / correction (can even resolve terminal/disputed states)
+            (isRoomAdmin(roomId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'assignedUserId', 'assignedUserName', 'assignedUserMobile',
+               'status', 'submittedAt', 'verifiedAt', 'verifiedByName',
+               'approvedByUids', 'rejectedByUids', 'approvalsCount', 'rejectionsCount',
+               'requiredApprovals', 'rejectionReason', 'remarks',
+               'nextAssignedUserId', 'nextAssignedUserName', 'updatedAt'
+             ])) ||
+            // Assigned roommate submits water duty completion (cannot resubmit once pending or verified)
+            (existing().status in ['ASSIGNED', 'REJECTED'] &&
+             existing().assignedUserId == request.auth.uid &&
+             incoming().assignedUserId == existing().assignedUserId &&
+             incoming().status == 'PENDING_VERIFICATION' &&
+             incoming().approvedByUids.size() == 0 &&
+             incoming().rejectedByUids.size() == 0 &&
+             incoming().approvalsCount == 0 &&
+             incoming().rejectionsCount == 0 &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'status', 'submittedAt', 'approvedByUids', 'rejectedByUids',
+               'approvalsCount', 'rejectionsCount', 'rejectionReason', 'remarks', 'updatedAt'
+             ])) ||
+            // Peer roommate approves or rejects (CANNOT vote on own duty, CANNOT vote twice, terminal lock on VERIFIED)
+            (existing().status == 'PENDING_VERIFICATION' &&
+             existing().assignedUserId != request.auth.uid &&
+             incoming().assignedUserId == existing().assignedUserId &&
+             !(request.auth.uid in existing().approvedByUids) &&
+             !(request.auth.uid in existing().rejectedByUids) &&
+             existsAfter(/databases/$(database)/documents/rooms/$(roomId)/approvals/$(dutyId + '_' + request.auth.uid)) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'status', 'verifiedAt', 'verifiedByName',
+               'approvedByUids', 'rejectedByUids',
+               'approvalsCount', 'rejectionsCount',
+               'rejectionReason', 'nextAssignedUserId', 'nextAssignedUserName', 'updatedAt'
+             ]))
+          );
+
+        allow delete: if false;
+      }
+
+      // --- 3C. APPROVALS (IMMUTABLE AUDIT, DETERMINISTIC ID PREVENTS DUPLICATES) ---
+      match /approvals/{approvalId} {
+        allow get: if isValidId(roomId) && isValidId(approvalId) && isRoomMember(roomId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isValidId(roomId) && isValidId(approvalId) && isRoomMember(roomId) &&
+          incoming().keys().hasAll(['roomId', 'dutyId', 'dutyCode', 'assignedUserId', 'assignedUserName', 'reviewerUid', 'reviewerName', 'decision', 'createdAt']) &&
+          incoming().keys().hasOnly(['roomId', 'dutyId', 'dutyCode', 'assignedUserId', 'assignedUserName', 'reviewerUid', 'reviewerName', 'decision', 'reason', 'createdAt']) &&
+          isValidApproval(incoming(), roomId, approvalId) &&
+          (
+            // Roommate cannot verify own duty
+            (incoming().decision in ['APPROVED', 'REJECTED'] && incoming().reviewerUid != incoming().assignedUserId) ||
+            // Admin override allowed with audit trail
+            (incoming().decision == 'ADMIN_OVERRIDE' && isRoomAdmin(roomId))
+          );
+
+        allow update, delete: if false;
+      }
+
+      // --- 3D. NOTIFICATIONS ---
+      match /notifications/{notificationId} {
+        allow get: if isValidId(roomId) && isValidId(notificationId) && isRoomMember(roomId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isValidId(roomId) && isValidId(notificationId) && isRoomMember(roomId) &&
+          incoming().keys().hasAll(['roomId', 'targetUid', 'actorUid', 'actorName', 'type', 'title', 'body', 'readByUids', 'createdAt']) &&
+          incoming().keys().hasOnly(['roomId', 'targetUid', 'actorUid', 'actorName', 'type', 'title', 'body', 'readByUids', 'createdAt']) &&
+          incoming().actorUid == request.auth.uid &&
+          isValidNotification(incoming(), roomId);
+
+        allow update: if isValidId(roomId) && isValidId(notificationId) && isRoomMember(roomId) &&
+          isValidNotification(incoming(), roomId) &&
+          incoming().actorUid == existing().actorUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']);
+
+        allow delete: if isValidId(roomId) && isValidId(notificationId) && isRoomAdmin(roomId);
+      }
+
+      // --- 3E. ACTIVITY & AUDIT LOGS (IMMUTABLE) ---
+      match /activityLogs/{logId} {
+        allow get: if isValidId(roomId) && isValidId(logId) && isRoomMember(roomId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isValidId(roomId) && isValidId(logId) && isRoomMember(roomId) &&
+          incoming().keys().hasAll(['roomId', 'actorUid', 'actorName', 'action', 'details', 'createdAt']) &&
+          incoming().keys().hasOnly(['roomId', 'actorUid', 'actorName', 'action', 'details', 'createdAt']) &&
+          isValidActivityLog(incoming(), roomId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

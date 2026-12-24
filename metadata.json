@@ -1,0 +1,6 @@
+{
+  "name": "AquaDuty",
+  "description": "Shared roommate water duty rotation, verification, history tracking, notifications, and Excel report export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
